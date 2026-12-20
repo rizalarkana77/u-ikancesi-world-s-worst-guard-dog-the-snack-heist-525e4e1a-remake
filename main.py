@@ -1,53 +1,73 @@
 #!/usr/bin/env python3
-"""World's Worst Guard Dog: The Snack Heist (remake, wordless image).
+"""Emit the judged picture for the snack-heist remake.
 
-The picture beside this file is a flat, bold-outlined cartoon: the
-guard dog has joined the gang. Security cap still on, burglar mask
-over his eyes, tongue out and tail wagging, he holds an enormous
-sack wide open with both paws while a tiny raccoon on the kitchen
-counter tips a giant cookie jar and pours an avalanche of cookies,
-pretzels, sausages and cheese straight into it. A cookie bounces
-off the dog's nose; he could not be prouder. No text, captions,
-labels or lettering anywhere in the frame.
+One frame, no words in it: the guard dog has defected. Cap and vest
+say security; the burglar mask, the wagging tail and the enormous
+sack he is holding open say accomplice. Above him on the counter a
+raccoon empties a cookie jar in a falling avalanche of snacks, and
+the dog, cookie bouncing off his nose, has never been prouder.
+
+This program only has to hand that picture to the scorer intact,
+so it checks the two gate facts itself (a whole PNG, at most
+1 MiB, at most 1024 by 1024) before copying a single byte.
 """
 
 import os
-import shutil
+import struct
 import sys
 
-PICTURE = "entry.png"
-MAX_BYTES = 1_048_576  # gate: at most 1 MiB, at most 1024x1024
+GATE_BYTES = 1_048_576
+GATE_SIDE = 1024
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
-def find_picture() -> str:
-    """Locate the picture beside this file, else in the cwd."""
-    beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), PICTURE)
-    for candidate in (beside, PICTURE):
-        if os.path.isfile(candidate):
+def picture_path():
+    """The PNG lives next to this file; fall back to the cwd."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (os.path.join(here, "entry.png"), "entry.png"):
+        if os.path.exists(candidate):
             return candidate
-    raise FileNotFoundError(f"{PICTURE} not found beside main.py")
+    raise SystemExit("entry.png is missing")
 
 
-def check_gate(path: str) -> int:
-    """Verify the PNG signature and the 1 MiB size gate."""
+def read_header(path):
+    """Return (width, height, size) from the PNG IHDR chunk."""
     with open(path, "rb") as handle:
-        signature = handle.read(8)
-    if signature != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("entry is not a whole PNG")
-    size = os.path.getsize(path)
-    if size > MAX_BYTES:
-        raise ValueError(f"entry is {size} bytes, gate is {MAX_BYTES}")
-    return size
+        head = handle.read(24)
+    if len(head) < 24 or head[:8] != PNG_MAGIC or head[12:16] != b"IHDR":
+        raise SystemExit("entry.png is not a whole PNG")
+    width, height = struct.unpack(">II", head[16:24])
+    return width, height, os.path.getsize(path)
 
 
-def main() -> int:
-    source = find_picture()
-    size = check_gate(source)
-    directory = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    os.makedirs(directory, exist_ok=True)
-    destination = os.path.join(directory, PICTURE)
-    shutil.copyfile(source, destination)
-    print(f"copied {size}/{MAX_BYTES} bytes to {destination}")
+def enforce_gate(width, height, size):
+    """Refuse anything the scorer would mark invalid."""
+    if size > GATE_BYTES:
+        raise SystemExit(f"entry.png is {size} bytes, over {GATE_BYTES}")
+    if width > GATE_SIDE or height > GATE_SIDE:
+        raise SystemExit(f"entry.png is {width}x{height}, over {GATE_SIDE}")
+
+
+def emit(source):
+    """Copy the picture bytes to the output directory, unchanged."""
+    target_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(target_dir, exist_ok=True)
+    target = os.path.join(target_dir, "entry.png")
+    with open(source, "rb") as reader:
+        payload = reader.read()
+    with open(target, "wb") as writer:
+        writer.write(payload)
+    return target, len(payload)
+
+
+def main():
+    # Deterministic by construction: same input file, same bytes out,
+    # no network, no clock, no randomness anywhere in this program.
+    source = picture_path()
+    width, height, size = read_header(source)
+    enforce_gate(width, height, size)
+    target, written = emit(source)
+    print(f"entry.png {width}x{height} {written} bytes -> {target}")
     return 0
 
 
